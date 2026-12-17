@@ -52,12 +52,14 @@ namespace rpc
             }
             MType mtype = static_cast<MType>(buf->readInt32());
             int32_t idlen = buf->readInt32();
-            int32_t body_len = total_len - static_cast<int32_t>(mtypeFieldsLength + idlenFieldsLength) - idlen;
-            if (idlen < 0 || body_len < 0)
+            int32_t max_payload_len = total_len - static_cast<int32_t>(mtypeFieldsLength + idlenFieldsLength);
+            if (idlen < 0 || idlen > max_payload_len)
             {
-                ELOG("Invalid frame lengths: total_len=%d, idlen=%d, body_len=%d", total_len, idlen, body_len);
+                ELOG("Invalid frame lengths: total_len=%d, idlen=%d, max_payload=%d",
+                     total_len, idlen, max_payload_len);
                 return false;
             }
+            int32_t body_len = max_payload_len - idlen;
 
             std::string id = buf->retrieveAsString(static_cast<size_t>(idlen));
             std::string body = buf->retrieveAsString(static_cast<size_t>(body_len));
@@ -85,16 +87,26 @@ namespace rpc
 
         std::string serialize(const BaseMessage::ptr &msg) override
         {
+            if (!msg)
+            {
+                return std::string();
+            }
             std::string body = msg->serialize();
             std::string id = msg->rid();
+            size_t payload_len = mtypeFieldsLength + idlenFieldsLength + id.size() + body.size();
+            if (payload_len > maxFrameSize)
+            {
+                ELOG("Refusing to serialize oversized frame: %zu bytes (max %zu bytes)!",
+                     payload_len, maxFrameSize);
+                return std::string();
+            }
             int32_t mtype = htonl(static_cast<int32_t>(msg->mtype()));
             int32_t idlen = htonl(static_cast<int32_t>(id.size()));
-            int32_t h_total_len =
-                static_cast<int32_t>(mtypeFieldsLength + idlenFieldsLength + id.size() + body.size());
+            int32_t h_total_len = static_cast<int32_t>(payload_len);
             int32_t n_total_len = htonl(h_total_len);
 
             std::string result;
-            result.reserve(lenFieldsLength + static_cast<size_t>(h_total_len));
+            result.reserve(lenFieldsLength + payload_len);
             result.append(reinterpret_cast<const char *>(&n_total_len), lenFieldsLength);
             result.append(reinterpret_cast<const char *>(&mtype), mtypeFieldsLength);
             result.append(reinterpret_cast<const char *>(&idlen), idlenFieldsLength);

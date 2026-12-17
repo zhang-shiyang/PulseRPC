@@ -5,6 +5,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "rpc/common/logger.hpp"
@@ -27,20 +28,20 @@ namespace rpc
                 std::mutex _mutex;
                 BaseConnection::ptr conn;
                 Address host;
-                std::vector<std::string> methods;
+                std::unordered_set<std::string> methods;
 
                 Provider(const BaseConnection::ptr &c, const Address &h) : conn(c), host(h) {}
 
                 void appendMethod(const std::string &method)
                 {
                     std::unique_lock<std::mutex> lock(_mutex);
-                    methods.emplace_back(method);
+                    methods.insert(method);
                 }
 
                 std::vector<std::string> snapshotMethods()
                 {
                     std::unique_lock<std::mutex> lock(_mutex);
-                    return methods;
+                    return std::vector<std::string>(methods.begin(), methods.end());
                 }
             };
 
@@ -133,20 +134,20 @@ namespace rpc
                 using ptr = std::shared_ptr<Discoverer>;
                 std::mutex _mutex;
                 BaseConnection::ptr conn;
-                std::vector<std::string> methods;
+                std::unordered_set<std::string> methods;
 
                 explicit Discoverer(const BaseConnection::ptr &c) : conn(c) {}
 
                 void appendMethod(const std::string &method)
                 {
                     std::unique_lock<std::mutex> lock(_mutex);
-                    methods.push_back(method);
+                    methods.insert(method);
                 }
 
                 std::vector<std::string> snapshotMethods()
                 {
                     std::unique_lock<std::mutex> lock(_mutex);
-                    return methods;
+                    return std::vector<std::string>(methods.begin(), methods.end());
                 }
             };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -70,7 +71,20 @@ namespace rpc
                     ELOG("No callback registered for method: %s", _method_name.c_str());
                     return false;
                 }
-                _callback(params, result);
+                try
+                {
+                    _callback(params, result);
+                }
+                catch (const std::exception &e)
+                {
+                    ELOG("Exception in RPC handler '%s': %s", _method_name.c_str(), e.what());
+                    return false;
+                }
+                catch (...)
+                {
+                    ELOG("Unknown exception in RPC handler '%s'", _method_name.c_str());
+                    return false;
+                }
                 if (!checkType(_return_type, result))
                 {
                     ELOG("Return value type mismatch for method: %s", _method_name.c_str());
@@ -215,6 +229,11 @@ namespace rpc
             void registerMethod(const MethodDescriptor::ptr &service)
             {
                 _service_manager->insert(service);
+            }
+
+            static void sendErrorResponse(const BaseConnection::ptr &conn, const RpcRequest::ptr &req, RCode rcode)
+            {
+                sendResponse(conn, req, Json::Value(), rcode);
             }
 
         private:

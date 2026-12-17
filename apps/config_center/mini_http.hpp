@@ -101,10 +101,13 @@ namespace mini_http
                     if (errno == EINTR) continue;
                     continue;
                 }
-                _pool.enqueue([this, client_fd]() {
-                    handleClient(client_fd);
+                if (!_pool.enqueue([this, client_fd]() {
+                        handleClient(client_fd);
+                        close(client_fd);
+                    }))
+                {
                     close(client_fd);
-                });
+                }
             }
             close(listen_fd);
             return true;
@@ -208,6 +211,11 @@ namespace mini_http
                 if (k == "content-length")
                 {
                     content_length = static_cast<size_t>(std::strtoul(v.c_str(), nullptr, 10));
+                    if (content_length > kMaxBodySize)
+                    {
+                        ELOG("HTTP request body too large: %zu bytes (max %zu)", content_length, kMaxBodySize);
+                        return false;
+                    }
                 }
             }
 
@@ -282,6 +290,7 @@ namespace mini_http
         }
 
     private:
+        static constexpr size_t kMaxBodySize = (1u << 20); // 1 MB
         int _port;
         rpc::ThreadPool _pool;
         std::unordered_map<std::string, Handler> _routes;

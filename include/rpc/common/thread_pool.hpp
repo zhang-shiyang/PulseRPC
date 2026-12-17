@@ -3,6 +3,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -19,7 +20,10 @@ namespace rpc
         using ptr = std::shared_ptr<ThreadPool>;
         using Task = std::function<void()>;
 
-        explicit ThreadPool(size_t num_threads) : _stopping(false)
+        static constexpr size_t kDefaultMaxQueueSize = 10000;
+
+        explicit ThreadPool(size_t num_threads, size_t max_queue_size = kDefaultMaxQueueSize)
+            : _max_queue_size(max_queue_size), _stopping(false)
         {
             if (num_threads == 0)
             {
@@ -45,6 +49,10 @@ namespace rpc
             {
                 std::unique_lock<std::mutex> lock(_mutex);
                 if (_stopping)
+                {
+                    return false;
+                }
+                if (_max_queue_size > 0 && _tasks.size() >= _max_queue_size)
                 {
                     return false;
                 }
@@ -98,7 +106,14 @@ namespace rpc
                 }
                 if (task)
                 {
-                    task();
+                    try
+                    {
+                        task();
+                    }
+                    catch (...)
+                    {
+                        // Isolate unexpected exceptions from terminating worker threads.
+                    }
                 }
             }
         }
@@ -108,6 +123,7 @@ namespace rpc
         std::condition_variable _cv;
         std::queue<Task> _tasks;
         std::vector<std::thread> _workers;
+        size_t _max_queue_size;
         bool _stopping;
     };
 } // namespace rpc

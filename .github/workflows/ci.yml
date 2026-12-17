@@ -29,6 +29,9 @@ jobs:
       - name: Run Phase 3 Tests (LV Codec Malformed Frame Defense & Typed C++11 RPC)
         run: ./build/phase3_test
 
+      - name: Run Security & Concurrency Audit Tests
+        run: ./build/security_audit_test
+
       - name: Run PulseConfig E2E Tests (CAS, Hot Push, Cache Fallback, Persistence, Failover)
         run: ./build/config_center_test
 

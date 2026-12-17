@@ -79,6 +79,10 @@ namespace rpc
         void send(const BaseMessage::ptr &msg) override
         {
             std::string body = _protocol->serialize(msg);
+            if (body.empty())
+            {
+                return;
+            }
             _conn->send(body);
         }
 
@@ -214,10 +218,11 @@ namespace rpc
     private:
         static constexpr size_t maxDataSize = (1u << 20); // 1 MB
         BaseProtocol::ptr _protocol;
-        muduo::net::EventLoop _baseloop;
-        muduo::net::TcpServer _server;
         std::mutex _mutex;
         std::unordered_map<muduo::net::TcpConnectionPtr, BaseConnection::ptr> _conns;
+        // Declared after _conns/_mutex so _server tears down before callbacks can access them.
+        muduo::net::EventLoop _baseloop;
+        muduo::net::TcpServer _server;
     };
 
     class MuduoServerFactory
@@ -241,6 +246,14 @@ namespace rpc
               _connected_flag(false),
               _baseloop(_loopthread.startLoop()),
               _client(_baseloop, muduo::net::InetAddress(sip, sport), "MuduoClient") {}
+
+        ~MuduoClient() override
+        {
+            _client.disconnect();
+            _client.stop();
+            std::unique_lock<std::mutex> lock(_mutex);
+            _conn.reset();
+        }
 
         void connect() override
         {
@@ -371,9 +384,10 @@ namespace rpc
         std::mutex _mutex;
         std::condition_variable _conn_cv;
         bool _connected_flag;
-        BaseConnection::ptr _conn;
+        // Declared before _conn and _client so _loopthread outlives both.
         muduo::net::EventLoopThread _loopthread;
         muduo::net::EventLoop *_baseloop;
+        BaseConnection::ptr _conn;
         muduo::net::TcpClient _client;
     };
 

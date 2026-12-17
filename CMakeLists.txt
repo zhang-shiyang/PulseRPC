@@ -139,6 +139,9 @@ if(RPC_BUILD_TESTS)
 
     add_executable(phase3_test tests/phase3_test.cpp)
     target_link_libraries(phase3_test PRIVATE rpc_core)
+
+    add_executable(security_audit_test tests/security_audit_test.cpp)
+    target_link_libraries(security_audit_test PRIVATE rpc_core)
 endif()
 
 option(RPC_BUILD_BENCHMARKS "Build RPC benchmarks" ON)

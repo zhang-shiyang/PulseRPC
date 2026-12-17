@@ -110,11 +110,19 @@ namespace rpc
                 if (!rpc_rsp_msg)
                 {
                     ELOG("Failed to cast callback response to RpcResponse!");
+                    if (cb)
+                    {
+                        cb(Json::Value());
+                    }
                     return;
                 }
                 if (rpc_rsp_msg->rcode() != RCode::RCODE_OK)
                 {
                     ELOG("Callback RPC error: %s", errReason(rpc_rsp_msg->rcode()).c_str());
+                    if (cb)
+                    {
+                        cb(Json::Value());
+                    }
                     return;
                 }
                 if (cb)

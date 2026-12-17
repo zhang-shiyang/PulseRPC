@@ -64,6 +64,10 @@ namespace rpc
         void send(const BaseMessage::ptr &msg) override
         {
             std::string body = _protocol->serialize(msg);
+            if (body.empty())
+            {
+                return;
+            }
             _conn->Send(body);
         }
 
@@ -187,9 +191,10 @@ namespace rpc
     private:
         static constexpr size_t maxDataSize = (1u << 20); // 1 MB
         BaseProtocol::ptr _protocol;
-        pulsenet::TcpServer _server;
         std::mutex _mutex;
         std::unordered_map<uint64_t, BaseConnection::ptr> _conns;
+        // Declared last so _server stops I/O threads before _conns and _mutex are destroyed.
+        pulsenet::TcpServer _server;
     };
 
     class PulseNetServerFactory

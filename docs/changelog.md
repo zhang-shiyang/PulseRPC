@@ -207,10 +207,22 @@
 
 ---
 
+## 阶段 6：安全审计、并发竞态加固与回归测试（`v1.0.1`）
+
+- **为什么改**：在独立仓库发布 `v1.0.0` 后对全量核心代码做了一次全面安全与并发审计，排查出非对象 JSON 远程崩溃、业务异常未隔离、帧长整型溢出、冷启动并发建连惊群、TOCTOU 断连死角、无界线程池队列、传输层析构顺序及 HTTP 大 Body 内存耗尽等 10 处高危与中危隐患。
+- **具体改动**：
+  1. **协议与异常处理加固**：`JsonMessage::unserialize()` 强制对象根校验、`ServiceResponse::check()` 校验 `host` 数组元素类型；`LVProtocol` 消除 `INT32_MIN` 溢出 UB 并拦截超 1MB 封包；`MethodDescriptor::invoke()` 与 `ThreadPool::workerLoop()` 增加异常隔离沙箱。
+  2. **高并发竞态与资源保护**：`RpcClient` 增加 `_connect_mutex` + Double-Checked 消除冷启动建连惊群；`CallManager::send()` 入表后二次校验连接状态消除 TOCTOU；`RpcInvoker::onCallbackResponse` 超时/失败时回调 `Json::Value()`；`RegistryService` 改用 `unordered_set` 去重；`ThreadPool` 增加有界队列背压与快速失败；调整 `PulseNetServer` / `MuduoServer` / `MuduoClient` 析构顺序；`mini_http.hpp` 增加 1MB Body 上限与入队失败防 fd 泄漏。
+  3. **回归测试与 CI**：新增 `tests/security_audit_test.cpp`（5 项安全与并发回归测试）并接入 `CMakeLists.txt` 与 `.github/workflows/ci.yml`。
+- **验证结果（WSL 2 Release）**：`-Wall -Wextra` 0 错误 0 警告；`security_audit_test`（5/5）、`phase2_test`（4/4）、`phase3_test`（2/2）、`config_center_test`（3/3）全部通过。
+
+---
+
 ## 全部阶段总览
 
 - [x] **阶段 1**：目录重构、命名规范化、CMake 工程化与 7 类基础 Bug 修复（`aba213d`）
 - [x] **阶段 2**：RPC 核心健壮性与并发升级（超时、断连清理、业务线程池、多策略负载均衡与重试）（`bcfe641`）
 - [x] **阶段 3**：强类型 C++11 模板封装、协议单测与多线程压测基准（`bcfe641`）
 - [x] **阶段 4**：分布式配置中心（Mini-Nacos）+ Web 可视化控制台 + 实时业务热生效沙盒（`2689669`）
-- [x] **阶段 5**：无缝接入自研 `PulseNet` 网络库，实现 `PulseNet / Muduo` 双后端切换与对比压测（已完成并验证）
+- [x] **阶段 5**：无缝接入自研 `PulseNet` 网络库，实现 `PulseNet / Muduo` 双后端切换与对比压测（`v1.0.0`）
+- [x] **阶段 6**：全面安全审计、并发竞态加固与回归测试体系（`v1.0.1`）

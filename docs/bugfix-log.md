@@ -85,3 +85,41 @@
 - **根因**：`RpcClient::newClient()` 给子连接注册 `CloseCallback` 时，在回调里直接调用了 `delClient(host)`（从 `_rpc_clients` 中 `erase` 该 `BaseClient::ptr`）。当节点断开时，该回调运行在 `MuduoClient` 自己的 `EventLoopThread` 中，若这是最后一个 `shared_ptr` 引用，就会在 I/O 线程内部触发 `~MuduoClient() -> ~EventLoopThread()`，导致线程自销毁与锁竞态。
 - **修复**：`CloseCallback` 中仅调用 `_call_manager->onConnClosed(conn)` 唤醒所有 pending 请求；连接池条目清理交由 `DiscoveryClient` 所在线程（收到 `SERVICE_OFFLINE` 时）或下次调用的业务线程（检测到 `!client->connected()` 时）安全执行，彻底避免 `EventLoopThread` 自析构。
 - **验证**：修复后重新运行 `./build/phase2_test`，4 项测试全部通过且无任何 Muduo Mutex 报错。
+
+---
+
+## 三、阶段 6 安全审计与并发加固修复记录（`v1.0.1`）
+
+### 9. 非对象 JSON 报文与畸形 `ServiceResponse` 触发未捕获 `Json::LogicError` 崩溃（远程 DoS）
+- **文件**：`include/rpc/protocol/message.hpp`
+- **现象与风险**：只要对端发送合法的非对象 JSON（如 `[1, 2, 3]`、`12345`、`"hello"`），`JsonUtil::unserialize()` 会返回 `true`，随后 `check()` 对非 Object 的 `Json::Value` 执行 `_body["key"]` 访问直接抛出 `Json::LogicError` 触发 `std::terminate()` 进程崩溃；`ServiceResponse::check()` 也未校验 `host` 数组元素为含 `ip/port` 的对象，恶意响应可在 `hosts()` 中同样击穿客户端进程。
+- **修复**：在 `JsonMessage::unserialize()` 统一强制要求 `_body.isObject()`，否则重置并返回 `false`；在 `ServiceResponse::check()` 逐项校验 `host` 数组元素的 `isObject()`、`ip` 字符串和 `port` 整型类型。
+
+### 10. 服务端业务回调未做异常隔离，单次异常击穿整个服务端进程
+- **文件**：`include/rpc/server/service_router.hpp`、`include/rpc/common/thread_pool.hpp`
+- **现象与风险**：`MethodDescriptor::invoke()` 直接裸调用户业务函数，若接口内部抛出 `std::exception` 会直接导致 Worker/I/O 线程触发 `std::terminate()` 拖垮整个服务进程。
+- **修复**：在 `MethodDescriptor::invoke()` 外层包裹 `try-catch`，捕获异常后记录日志并返回 `RCODE_INTERNAL_ERROR`；同时在 `ThreadPool::workerLoop()` 增加兜底 `try-catch`。
+
+### 11. `LVProtocol` 解包有符号整数溢出（UB）与发送超 1MB 大包踢断共享长连接
+- **文件**：`include/rpc/protocol/lv_codec.hpp`、`include/rpc/transport/pulsenet_transport.hpp`、`include/rpc/transport/muduo_transport.hpp`
+- **现象与风险**：
+  1. `onMessage()` 先做 `total_len - 8 - idlen` 再判负，当 `idlen == INT32_MIN` 时触发有符号 32 位整数溢出（UB）；
+  2. `serialize()` 未校验消息体积上限 `maxFrameSize (1MB)`，超限大包发出后会导致对端直接踢断整条多路复用长连接。
+- **修复**：改为先校验 `idlen < 0 || idlen > max_payload_len` 再做减法；`serialize()` 超 1MB 时直接拒绝并返回空串，传输层 `send()` 跳过空串发送。
+
+### 12. `RpcClient` 冷启动并发建连惊群、`CallManager` 判连/入表 TOCTOU 竞态与回调模式吞超时
+- **文件**：`include/rpc/client/clients.hpp`、`include/rpc/client/call_manager.hpp`、`include/rpc/client/rpc_invoker.hpp`
+- **现象与风险**：
+  1. 多线程冷启动同时 `getClient(host)` 会并发创建多条重复 TCP 连接并相互覆盖；
+  2. `CallManager::send()` 在 `conn->connected()` 与 `addPending()` 之间若连接恰好断开，请求会被挂在死连接上干等超时；
+  3. 回调模式 RPC 超时或断连时 `onCallbackResponse` 仅打日志不触发用户回调。
+- **修复**：`RpcClient` 引入 `_connect_mutex` + Double-Checked 保证同节点只建一条连接；`CallManager::send()` 在 `addPending()` 后复查 `!conn->connected()` 并立即摘除；`onCallbackResponse` 失败/超时时统一回调 `cb(Json::Value())`。
+
+### 13. 注册中心 `methods` 无去重膨胀、线程池无界队列、传输层析构顺序与 `mini_http` 大 Body 防护
+- **文件**：`include/rpc/server/registry_service.hpp`、`include/rpc/common/thread_pool.hpp`、`include/rpc/server/servers.hpp`、`include/rpc/transport/{pulsenet,muduo}_transport.hpp`、`apps/config_center/mini_http.hpp`
+- **修复**：
+  1. `Provider::methods` 与 `Discoverer::methods` 改用 `std::unordered_set<std::string>` 自动去重；
+  2. `ThreadPool` 增加默认 `10000` 队列上限，过载拒收时 `RpcServer` 立刻回传 `RCODE_INTERNAL_ERROR` 快速失败；
+  3. 调整 `PulseNetServer`、`MuduoServer` 与 `MuduoClient` 成员声明顺序并为 `MuduoClient` 补齐显式析构，确保 I/O 线程先停止再销毁状态容器；
+  4. `mini_http.hpp` 强制限制 HTTP `Content-Length <= 1MB`，并在线程池拒收时及时关闭 `client_fd`。
+- **验证**：新增 `tests/security_audit_test.cpp`（5/5 通过）并接入 CI，连同 `phase2_test`、`phase3_test`、`config_center_test` 全部 0 警告通过。

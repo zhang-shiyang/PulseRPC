@@ -116,9 +116,13 @@ namespace rpc
                 {
                     auto router = _router;
                     auto req_copy = req;
-                    _worker_pool->enqueue([router, conn, req_copy]() mutable {
-                        router->onRpcRequest(conn, req_copy);
-                    });
+                    if (!_worker_pool->enqueue([router, conn, req_copy]() mutable {
+                            router->onRpcRequest(conn, req_copy);
+                        }))
+                    {
+                        ELOG("Worker pool rejected RPC '%s' (overloaded or stopping)!", req->method().c_str());
+                        ServiceRouter::sendErrorResponse(conn, req, RCode::RCODE_INTERNAL_ERROR);
+                    }
                     return;
                 }
                 _router->onRpcRequest(conn, req);

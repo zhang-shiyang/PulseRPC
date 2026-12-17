@@ -64,7 +64,17 @@ namespace rpc
 
         bool unserialize(const std::string &msg) override
         {
-            return JsonUtil::unserialize(msg, _body);
+            if (!JsonUtil::unserialize(msg, _body))
+            {
+                return false;
+            }
+            if (!_body.isObject())
+            {
+                ELOG("Invalid JSON payload: root value must be a JSON object!");
+                _body = Json::Value(Json::objectValue);
+                return false;
+            }
+            return true;
         }
 
     protected:
@@ -317,12 +327,26 @@ namespace rpc
                 return false;
             }
             if (_body[KEY_OPTYPE].asInt() == static_cast<int>(ServiceOptype::SERVICE_DISCOVER) &&
-                rcode() == RCode::RCODE_OK &&
-                (_body[KEY_METHOD].isNull() || !_body[KEY_METHOD].isString() ||
-                 _body[KEY_HOST].isNull() || !_body[KEY_HOST].isArray()))
+                rcode() == RCode::RCODE_OK)
             {
-                ELOG("Invalid discover fields in ServiceResponse!");
-                return false;
+                if (_body[KEY_METHOD].isNull() || !_body[KEY_METHOD].isString() ||
+                    _body[KEY_HOST].isNull() || !_body[KEY_HOST].isArray())
+                {
+                    ELOG("Invalid discover fields in ServiceResponse!");
+                    return false;
+                }
+                const Json::Value &hosts_arr = _body[KEY_HOST];
+                for (Json::ArrayIndex i = 0; i < hosts_arr.size(); ++i)
+                {
+                    const Json::Value &item = hosts_arr[i];
+                    if (!item.isObject() ||
+                        item[KEY_HOST_IP].isNull() || !item[KEY_HOST_IP].isString() ||
+                        item[KEY_HOST_PORT].isNull() || !item[KEY_HOST_PORT].isIntegral())
+                    {
+                        ELOG("Invalid host entry at index %u in ServiceResponse!", static_cast<unsigned>(i));
+                        return false;
+                    }
+                }
             }
             return true;
         }

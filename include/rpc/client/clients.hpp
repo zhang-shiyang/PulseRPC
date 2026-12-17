@@ -279,6 +279,12 @@ namespace rpc
                         *out_host = host;
                     }
                     BaseClient::ptr client = getClient(host);
+                    if (client && client->connected())
+                    {
+                        return client;
+                    }
+                    std::unique_lock<std::mutex> conn_lock(_connect_mutex);
+                    client = getClient(host);
                     if (!client || !client->connected())
                     {
                         client = newClient(host);
@@ -317,6 +323,7 @@ namespace rpc
             RpcInvoker::ptr _invoker;
             Dispatcher::ptr _dispatcher;
             BaseClient::ptr _direct_client;
+            std::mutex _connect_mutex;
             std::mutex _mutex;
             std::unordered_map<Address, BaseClient::ptr, AddressHash> _rpc_clients;
         };

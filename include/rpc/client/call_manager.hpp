@@ -135,6 +135,12 @@ namespace rpc
                     ELOG("Failed to register pending call!");
                     return false;
                 }
+                if (!conn->connected())
+                {
+                    takePending(req->rid());
+                    ELOG("Send aborted: connection closed during registration!");
+                    return false;
+                }
                 async_rsp = call->promise.get_future();
                 conn->send(req);
                 return true;
@@ -164,6 +170,12 @@ namespace rpc
                 if (!call)
                 {
                     ELOG("Failed to register pending callback call!");
+                    return false;
+                }
+                if (!conn->connected())
+                {
+                    takePending(req->rid());
+                    ELOG("Callback send aborted: connection closed during registration!");
                     return false;
                 }
                 conn->send(req);
