@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseConfig 分布式配置中心控制台</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #0b1220;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: linear-gradient(135deg, #0b1220, #1e293b);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .title { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 12px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      font-weight: 500;
+    }
+    .arch-flow { font-size: 12px; color: var(--muted); }
+    .container {
+      max-width: 1360px;
+      margin: 20px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 980px) { .container { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+    }
+    .card h2 {
+      margin: 0 0 14px;
+      font-size: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+    input, button {
+      font-size: 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 8px 11px;
+      outline: none;
+    }
+    input {
+      background: var(--panel-2);
+      color: var(--text);
+      flex: 1;
+      min-width: 120px;
+    }
+    input:focus { border-color: var(--accent); }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: #334155; }
+    button.danger { background: #dc2626; }
+    button.amber { background: #d97706; }
+    button.green { background: #16a34a; }
+    button.sm { padding: 4px 8px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left;
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    code {
+      background: var(--panel-2);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #7dd3fc;
+      font-size: 12px;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .stat {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .stat .label { font-size: 11px; color: var(--muted); }
+    .stat .val { font-size: 16px; font-weight: 700; margin-top: 2px; word-break: break-all; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .pill.ok { background: rgba(34,197,94,0.2); color: var(--green); }
+    .pill.warn { background: rgba(245,158,11,0.2); color: var(--amber); }
+    .pill.err { background: rgba(239,68,68,0.2); color: var(--red); }
+    .log-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      height: 170px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+    .log-line { margin-bottom: 5px; border-bottom: 1px dashed rgba(148,163,184,0.12); padding-bottom: 4px; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #0f172a;
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: none;
+      z-index: 99;
+    }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+      display: none; align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      width: 92%; max-width: 620px; max-height: 80vh; overflow-y: auto; padding: 18px;
+    }
+    .right-col { display: flex; flex-direction: column; gap: 20px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <span>PulseConfig 分布式配置中心</span>
+      <span class="badge">PulseNet + PulseRPC + Pub/Sub</span>
+    </div>
+    <div class="arch-flow">浏览器 → HTTP 网关 → PulseRPC（服务发现/负载均衡/重试）→ PulseConfig（CAS/持久化）→ Topic 热推送 → 业务服务</div>
+  </header>
+
+  <div class="container">
+    <!-- Left: Config Management -->
+    <div class="card">
+      <h2>
+        <span>配置管理（支持 CAS 乐观锁 & 历史回滚）</span>
+        <button class="secondary sm" onclick="loadConfigs()">刷新</button>
+      </h2>
+
+      <div class="row">
+        <input id="cfgKey" placeholder="配置 Key（如 biz.rate_limit）" />
+        <input id="cfgVal" placeholder="配置 Value（如 5）" />
+        <input id="cfgVer" placeholder="CAS期望版本(可选)" style="max-width:140px;" />
+        <button onclick="saveConfig()">保存 / 更新</button>
+      </div>
+
+      <div class="row">
+        <input id="searchPrefix" placeholder="按前缀筛选（如 biz.）" oninput="loadConfigs()" />
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Key</th>
+            <th>Value</th>
+            <th>版本</th>
+            <th>更新时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="cfgTableBody">
+          <tr><td colspan="5" style="color:var(--muted)">加载中...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Right: Live Business Service + Hot-Push Feed -->
+    <div class="right-col">
+      <div class="card">
+        <h2>
+          <span>下游业务服务实时联动（免重启热生效）</span>
+          <span id="maintBadge" class="pill ok">运行中</span>
+        </h2>
+
+        <div class="stats-grid">
+          <div class="stat">
+            <div class="label">5秒限流阈值 (biz.rate_limit)</div>
+            <div class="val" id="stRateLimit">-</div>
+          </div>
+          <div class="stat">
+            <div class="label">当前窗口计数</div>
+            <div class="val" id="stWinCount">-</div>
+          </div>
+          <div class="stat">
+            <div class="label">通过 / 限流 / 维护拦截</div>
+            <div class="val" id="stTotals">-</div>
+          </div>
+        </div>
+
+        <div class="stat" style="margin-bottom:12px;">
+          <div class="label">业务欢迎文案 (biz.welcome_msg)</div>
+          <div class="val" style="font-size:14px;" id="stWelcome">-</div>
+        </div>
+
+        <div class="row">
+          <button class="green" onclick="invokeBiz(1)">发送 1 次业务请求</button>
+          <button class="amber" onclick="invokeBiz(8)">连发 8 次测限流</button>
+          <button class="secondary" onclick="toggleMaint()">一键切换维护模式</button>
+        </div>
+
+        <div class="log-box" id="bizLogBox">
+          <div style="color:var(--muted)">点击上方按钮向业务接口发起请求，修改左侧 biz.* 配置可立刻看到效果变化...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Pub/Sub 热推送实时事件流</span>
+          <span class="badge">Topic: cfg:*</span>
+        </h2>
+        <div class="log-box" id="pushFeedBox">
+          <div style="color:var(--muted)">等待配置变更推送...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Modal -->
+  <div class="modal-bg" id="histModal" onclick="if(event.target===this) closeModal()">
+    <div class="modal">
+      <h2 style="margin-top:0">
+        <span id="histTitle">变更历史</span>
+        <button class="secondary sm" onclick="closeModal()">关闭</button>
+      </h2>
+      <table>
+        <thead>
+          <tr><th>版本</th><th>操作</th><th>值</th><th>时间</th><th>回滚</th></tr>
+        </thead>
+        <tbody id="histBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let currentMaint = false;
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.borderColor = isErr ? '#ef4444' : '#38bdf8';
+      el.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
+
+    async function loadConfigs() {
+      const prefix = encodeURIComponent(document.getElementById('searchPrefix').value.trim());
+      const res = await fetch(`/api/configs?prefix=${prefix}`);
+      const data = await res.json();
+      const tbody = document.getElementById('cfgTableBody');
+      if (!data.ok) {
+        tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red)">${data.error || '加载失败'}</td></tr>`;
+        return;
+      }
+      const items = (data.items || []).sort((a, b) => a.key.localeCompare(b.key));
+      if (!items.length) {
+        tbody.innerHTML = `<tr><td colspan="5" style="color:var(--muted)">暂无配置</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items.map(it => `
+        <tr>
+          <td><code>${esc(it.key)}</code></td>
+          <td>${esc(it.value)}</td>
+          <td><span class="pill ok">v${it.version}</span></td>
+          <td style="color:var(--muted);font-size:12px">${esc(it.updated_at)}</td>
+          <td>
+            <button class="secondary sm" onclick="fillEdit('${escAttr(it.key)}','${escAttr(it.value)}',${it.version})">编辑</button>
+            <button class="secondary sm" onclick="openHistory('${escAttr(it.key)}')">历史</button>
+            <button class="danger sm" onclick="delConfig('${escAttr(it.key)}')">删</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function fillEdit(key, val, ver) {
+      document.getElementById('cfgKey').value = key;
+      document.getElementById('cfgVal').value = val;
+      document.getElementById('cfgVer').value = ver;
+    }
+
+    async function saveConfig() {
+      const key = document.getElementById('cfgKey').value.trim();
+      const value = document.getElementById('cfgVal').value;
+      const verStr = document.getElementById('cfgVer').value.trim();
+      if (!key) return showToast('请输入 Key', true);
+
+      const payload = { key, value };
+      if (verStr !== '') payload.expected_version = parseInt(verStr, 10);
+
+      const res = await fetch('/api/configs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        return showToast(`保存失败: ${data.error || res.status}`, true);
+      }
+      showToast(`已保存 ${key} (v${data.version})，Pub/Sub 热推送已触发`);
+      document.getElementById('cfgVer').value = data.version;
+      loadConfigs();
+      loadBizStatus();
+    }
+
+    async function delConfig(key) {
+      if (!confirm(`确定删除配置 ${key} 吗？`)) return;
+      const res = await fetch(`/api/configs?key=${encodeURIComponent(key)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!data.ok) return showToast(data.error || '删除失败', true);
+      showToast(`已删除 ${key}`);
+      loadConfigs();
+      loadBizStatus();
+    }
+
+    async function openHistory(key) {
+      document.getElementById('histTitle').textContent = `变更历史：${key}`;
+      const res = await fetch(`/api/history?key=${encodeURIComponent(key)}`);
+      const data = await res.json();
+      const recs = (data.records || []).slice().reverse();
+      document.getElementById('histBody').innerHTML = recs.map(r => `
+        <tr>
+          <td>v${r.version}</td>
+          <td><span class="pill ${r.op === 'SET' ? 'ok' : 'err'}">${esc(r.op)}</span></td>
+          <td>${esc(r.value)}</td>
+          <td style="font-size:12px;color:var(--muted)">${esc(r.updated_at)}</td>
+          <td>${r.op === 'SET' ? `<button class="sm" onclick="rollback('${escAttr(key)}','${escAttr(r.value)}')">回滚</button>` : '-'}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5">暂无历史</td></tr>';
+      document.getElementById('histModal').style.display = 'flex';
+    }
+
+    async function rollback(key, value) {
+      const res = await fetch('/api/configs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast(`已回滚 ${key} -> "${value}" (新版本 v${data.version})`);
+        closeModal();
+        loadConfigs();
+        loadBizStatus();
+      }
+    }
+
+    function closeModal() { document.getElementById('histModal').style.display = 'none'; }
+
+    async function loadBizStatus() {
+      const res = await fetch('/api/biz/status');
+      const st = await res.json();
+      currentMaint = !!st.maintenance_mode;
+      const badge = document.getElementById('maintBadge');
+      badge.textContent = currentMaint ? '维护模式 (503)' : '正常运行 (200)';
+      badge.className = 'pill ' + (currentMaint ? 'err' : 'ok');
+
+      document.getElementById('stRateLimit').textContent = `${st.rate_limit} 次/5秒`;
+      document.getElementById('stWinCount').textContent = `${st.current_window_count} / ${st.rate_limit}`;
+      document.getElementById('stTotals').textContent = `${st.total_passed} / ${st.total_limited} / ${st.total_maintenance_blocked}`;
+      document.getElementById('stWelcome').textContent = st.welcome_msg;
+
+      const feed = st.push_events || [];
+      const feedBox = document.getElementById('pushFeedBox');
+      if (feed.length) {
+        feedBox.innerHTML = feed.map(ev => `
+          <div class="log-line">
+            <span class="pill ${ev.op === 'SET' ? 'ok' : 'err'}">${esc(ev.op)}</span>
+            <code>${esc(ev.key)}</code> = "${esc(ev.value)}" (v${ev.version})
+            <span style="color:var(--muted)">${esc(ev.updated_at)}</span>
+          </div>
+        `).join('');
+      }
+    }
+
+    async function invokeBiz(count) {
+      const box = document.getElementById('bizLogBox');
+      if (box.firstElementChild && box.firstElementChild.style.color) box.innerHTML = '';
+      for (let i = 0; i < count; ++i) {
+        const res = await fetch('/api/biz/invoke', { method: 'POST' });
+        const data = await res.json();
+        const cls = res.status === 200 ? 'ok' : (res.status === 429 ? 'warn' : 'err');
+        const ts = new Date().toLocaleTimeString();
+        const div = document.createElement('div');
+        div.className = 'log-line';
+        div.innerHTML = `<span style="color:var(--muted)">[${ts}]</span> <span class="pill ${cls}">${res.status}</span> ${esc(data.message)}`;
+        box.prepend(div);
+      }
+      loadBizStatus();
+    }
+
+    async function toggleMaint() {
+      const next = currentMaint ? 'false' : 'true';
+      const res = await fetch('/api/configs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'biz.maintenance_mode', value: next })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast(`已切换维护模式 -> ${next} (v${data.version})`);
+        loadConfigs();
+        loadBizStatus();
+      }
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function escAttr(s) { return esc(s).replace(/\\/g, '\\\\'); }
+
+    loadConfigs();
+    loadBizStatus();
+    setInterval(loadBizStatus, 1200);
+  </script>
+</body>
+</html>

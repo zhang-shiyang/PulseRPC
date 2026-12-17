@@ -1,0 +1,87 @@
+# PulseRPC 核心 Bug 修复与踩坑记录
+
+本文按“**问题现象与风险 → 根因分析 → 修复方案**”的格式，记录在改造 `rpc` 过程中发现并修复的真实 Bug，方便复盘与面试讲解。
+
+---
+
+## 一、阶段 1 修复清单（并发、协议、边界与生命周期）
+
+### 1. `Dispatcher::onMessage` 持锁执行业务回调导致死锁与并发瓶颈
+- **文件**：`include/rpc/protocol/dispatcher.hpp`
+- **现象与风险**：多线程下所有收到消息的 I/O 线程都会卡在 `Dispatcher::_mutex` 上串行执行业务回调；如果业务回调里再次操作 `Dispatcher`（例如动态注册处理器），会直接导致自死锁。
+- **根因**：原代码在 `onMessage()` 开头加 `std::unique_lock<std::mutex> lock(_mutex)`，随后在锁作用域内直接 `return it->second->onMessage(conn, msg);`。
+- **修复**：缩小锁粒度，仅在查表拷贝 `Callback::ptr handler` 时持锁，离开锁作用域后再调用 `handler->onMessage(conn, msg)`；同时在 `CallbackT<T>` 中对 `dynamic_pointer_cast` 结果判空防止空指针解引用。
+
+---
+
+### 2. `LVProtocol` 缺少帧长度合法性校验、`check()` 未调用与 `reserve` 少 4 字节
+- **文件**：`include/rpc/protocol/lv_codec.hpp`
+- **现象与风险**：
+  1. 恶意或损坏报文如果携带负数 `total_len`、超大 `idlen`（导致 `body_len < 0` 转为 `size_t` 极大值），会直接触发 `retrieveAsString()` 越界崩溃或 OOM。
+  2. 拆包反序列化后没有调用 `msg->check()`，非法字段会直接透传进业务层。
+  3. `serialize()` 只 `reserve(h_total_len)`，忘了加最前面 4 字节 `lenFieldsLength`，每次打包都会触发 `std::string` 二次扩容拷贝。
+- **修复**：
+  1. `canProcessed()` / `onMessage()` 校验 `total_len` 在 `[8, 1MB]` 范围内，校验 `idlen >= 0 && body_len >= 0`。
+  2. 反序列化完成后统一调用 `msg->check()`，校验失败返回 `false` 断开异常连接。
+  3. `serialize()` 改为 `result.reserve(lenFieldsLength + h_total_len)`。
+
+---
+
+### 3. `RpcResponse::check()` 误判错误响应为非法消息
+- **文件**：`include/rpc/protocol/message.hpp`
+- **现象与风险**：当服务端方法未找到或参数校验失败时，`ServiceRouter` 会回传 `rcode != RCODE_OK` 且 `result = Json::Value()`（即 `null`）的 `RpcResponse`。旧版 `RpcResponse::check()` 无条件要求 `_body[KEY_RESULT]` 非空，导致合法的错误响应被校验判为非法。
+- **修复**：改为仅当 `rcode() == RCode::RCODE_OK` 时强制校验 `KEY_RESULT` 非空；错误响应允许 `result` 为 `null`。同理优化了 `ServiceResponse::check()`。
+
+---
+
+### 4. `MuduoClient` 未透传连接建立/断开回调且 `_conn` 存在并发读写竞争
+- **文件**：`include/rpc/transport/muduo_transport.hpp`
+- **现象与风险**：`BaseClient` 定义了 `_cb_connection` 和 `_cb_close`，但旧版 `MuduoClient::onConnection` 只更新了 `_conn`，从未触发这两个回调，导致上层无法感知客户端断连（也无法在断连时清理 pending 请求）；且 I/O 线程修改 `_conn` 与业务线程读取 `_conn` 之间没有锁保护。
+- **修复**：为 `MuduoClient::_conn` 增加 `_mutex` 保护；连接建立时触发 `_cb_connection`，断开时先保存旧连接再 `_conn.reset()` 并触发 `_cb_close`。
+
+---
+
+### 5. `HostPool::chooseHost()` 并发除零与 `AddressHash` 哈希碰撞
+- **文件**：`include/rpc/client/service_discovery.hpp`、`include/rpc/client/clients.hpp`
+- **现象与风险**：
+  1. 旧版 `Discoverer` 先调用 `empty()` 再调用 `chooseHost()`，两步之间不在同一把锁内；如果中途收到 `SERVICE_OFFLINE` 把最后一个节点删掉，`_idx++ % _hosts.size()` 会发生**除零崩溃（SIGFPE）**。
+  2. 旧版 `AddressHash` 直接拼接 `host.first + std::to_string(host.second)`，没有分隔符，`"127.0.0.1" + 8080` 与 `"127.0.0.18" + 080` 会拼出相同字符串导致碰撞。
+- **修复**：
+  1. `HostPool::chooseHost(Address &host)` 改为在单次加锁内判空并返回 `bool`，原子完成“判空 + 选取”。同时 `appendHost()` 增加去重。
+  2. `AddressHash` 改为 `host.first + ":" + std::to_string(host.second)`。
+
+---
+
+### 6. `UuidGenerator` 每次调用构造 `std::random_device` 造成严重性能瓶颈
+- **文件**：`include/rpc/common/utils.hpp`
+- **现象与风险**：旧版 `UUID::uuid()` 每次生成请求 ID 都要重新构造 `std::random_device` 和 `std::mt19937`，在高并发 RPC 压测下会频繁触发系统熵池读取，成为 CPU 热点。
+- **修复**：改为 `thread_local std::mt19937` 和 `thread_local std::uniform_int_distribution<int>`，每线程只初始化一次随机数引擎，零锁且大幅降低开销。
+
+---
+
+### 7. 服务端 `RegistryService` / `TopicBroker` 并发遍历容器缺少锁保护 & 头文件防护缺失
+- **文件**：`include/rpc/server/registry_service.hpp`、`include/rpc/server/topic_broker.hpp`、`include/rpc/server/servers.hpp`、`include/rpc/client/clients.hpp`
+- **现象与风险**：
+  1. `delProvider`、`delDiscoverer`、`topicRemove`、`onShutdown` 中直接遍历另一对象内部的 `methods` / `subscribers` / `topics`，未对其内部锁加锁，存在并发修改数据竞争；通知推送时持全局锁调用 `conn->send()`，扩大锁粒度。
+  2. 原 `rpc_server.hpp` 与 `rpc_client.hpp` 缺少 `#pragma once`；存在 `RCODE_INVALD_PARAMS`、`RCODE_NOT_FOUNT_SERVICE`、`SERVICE_UNKONW`、`topicPulish` 等拼写错误；`test2/rpc_client.cpp` 演示注册中心模式时误把 `enableDiscovery` 写成了 `false`。
+- **修复**：为 `Provider`、`Discoverer`、`Subscriber`、`Topic` 增加加锁快照方法（`snapshot*()`），推送消息前先释放容器锁；全量补齐 `#pragma once`，修正所有拼写错误和示例参数。
+
+---
+
+## 验证记录
+- **编译环境**：WSL 2 (`Ubuntu-22.04`)，`g++ 11.4.0` + `CMake 3.22.1` + `JsonCpp 1.9.5` + `Muduo`（Release），`-Wall -Wextra` 下全部目标 **0 错误、0 警告**。
+- **阶段 1 端到端验证**：
+  - 直连模式（`direct_rpc_server` + `direct_rpc_client`）：同步 `33`、异步 `77`、回调 `121` 通过；
+  - 注册中心模式（`registry_server` + `registry_rpc_server` + `registry_rpc_client`）：服务注册、发现与三种调用模式全部通过；
+  - 发布订阅模式（`topic_broker_server` + `topic_subscriber` + `topic_publisher`）：完整接收 `Hello Topic #0` ~ `#4`。
+
+---
+
+## 二、阶段 2 踩坑与修复记录
+
+### 8. `MuduoClient` 在自身 `EventLoopThread` 断连回调中自析构导致 Mutex 报错
+- **文件**：`include/rpc/client/clients.hpp`
+- **现象与风险**：在多节点故障转移测试（`phase2_test` TEST 4）中强杀 `node1` 后，stderr 出现 `muduo/base/Mutex.h:151: lock: Unexpected error: Invalid argument.`，且日志显示 `TcpClient::~TcpClient` 是在 I/O 线程而非主线程里执行的。
+- **根因**：`RpcClient::newClient()` 给子连接注册 `CloseCallback` 时，在回调里直接调用了 `delClient(host)`（从 `_rpc_clients` 中 `erase` 该 `BaseClient::ptr`）。当节点断开时，该回调运行在 `MuduoClient` 自己的 `EventLoopThread` 中，若这是最后一个 `shared_ptr` 引用，就会在 I/O 线程内部触发 `~MuduoClient() -> ~EventLoopThread()`，导致线程自销毁与锁竞态。
+- **修复**：`CloseCallback` 中仅调用 `_call_manager->onConnClosed(conn)` 唤醒所有 pending 请求；连接池条目清理交由 `DiscoveryClient` 所在线程（收到 `SERVICE_OFFLINE` 时）或下次调用的业务线程（检测到 `!client->connected()` 时）安全执行，彻底避免 `EventLoopThread` 自析构。
+- **验证**：修复后重新运行 `./build/phase2_test`，4 项测试全部通过且无任何 Muduo Mutex 报错。
