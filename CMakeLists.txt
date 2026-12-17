@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.14)
 project(PulseRPC LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 11)
@@ -11,18 +11,40 @@ find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(JSONCPP REQUIRED jsoncpp)
 
-# Transport backend selection: pulsenet (default when ../pulsenet exists) or muduo
+# Transport backend selection: pulsenet (default) or muduo
 set(RPC_TRANSPORT "pulsenet" CACHE STRING "Default RPC transport backend (pulsenet or muduo)")
 
-# --- 1. PulseNet backend (in-repo self-built Reactor library) ---
-set(PULSENET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pulsenet" CACHE PATH "Path to PulseNet directory")
+# --- 1. PulseNet backend (prefer local sibling ../PulseNet, fallback to FetchContent v1.0.0) ---
+set(PULSENET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../PulseNet" CACHE PATH "Path to local PulseNet directory")
+set(PULSENET_GIT_REPO "https://github.com/zhang-shiyang/PulseNet.git" CACHE STRING "PulseNet Git repository URL")
+set(PULSENET_GIT_TAG "v1.0.0" CACHE STRING "PulseNet Git tag/branch for FetchContent")
+
+set(PULSENET_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(PULSENET_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+
 set(RPC_HAS_PULSENET OFF)
 if(EXISTS "${PULSENET_DIR}/CMakeLists.txt")
-    set(PULSENET_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(PULSENET_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    message(STATUS "PulseNet: using local directory ${PULSENET_DIR}")
     add_subdirectory("${PULSENET_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/pulsenet_build")
     set(RPC_HAS_PULSENET ON)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../pulsenet/CMakeLists.txt")
+    message(STATUS "PulseNet: using local directory ${CMAKE_CURRENT_SOURCE_DIR}/../pulsenet")
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../pulsenet" "${CMAKE_CURRENT_BINARY_DIR}/pulsenet_build")
+    set(RPC_HAS_PULSENET ON)
+elseif(RPC_TRANSPORT STREQUAL "pulsenet")
+    include(FetchContent)
+    message(STATUS "PulseNet: fetching ${PULSENET_GIT_REPO} (${PULSENET_GIT_TAG}) via FetchContent...")
+    FetchContent_Declare(
+        PulseNet
+        GIT_REPOSITORY ${PULSENET_GIT_REPO}
+        GIT_TAG ${PULSENET_GIT_TAG}
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(PulseNet)
+    set(RPC_HAS_PULSENET ON)
+endif()
 
+if(RPC_HAS_PULSENET)
     add_library(rpc_core_pulsenet INTERFACE)
     target_compile_definitions(rpc_core_pulsenet INTERFACE RPC_USE_PULSENET)
     target_include_directories(rpc_core_pulsenet INTERFACE
@@ -68,13 +90,13 @@ endif()
 # --- 3. Select default rpc_core backend ---
 add_library(rpc_core INTERFACE)
 if(RPC_TRANSPORT STREQUAL "pulsenet" AND RPC_HAS_PULSENET)
-    message(STATUS "RPC default transport backend: PulseNet")
+    message(STATUS "PulseRPC default transport backend: PulseNet")
     target_link_libraries(rpc_core INTERFACE rpc_core_pulsenet)
 elseif(RPC_HAS_MUDUO)
-    message(STATUS "RPC default transport backend: Muduo")
+    message(STATUS "PulseRPC default transport backend: Muduo")
     target_link_libraries(rpc_core INTERFACE rpc_core_muduo)
 elseif(RPC_HAS_PULSENET)
-    message(STATUS "RPC default transport backend: PulseNet (fallback)")
+    message(STATUS "PulseRPC default transport backend: PulseNet (fallback)")
     target_link_libraries(rpc_core INTERFACE rpc_core_pulsenet)
 else()
     message(FATAL_ERROR "Neither PulseNet nor Muduo was found!")

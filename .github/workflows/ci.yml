@@ -1,0 +1,36 @@
+name: PulseRPC CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libjsoncpp-dev pkg-config
+
+      - name: Configure CMake (Release, FetchContent PulseNet v1.0.0)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRPC_TRANSPORT=pulsenet
+
+      - name: Build PulseRPC, Tests, Benchmark & PulseConfig
+        run: cmake --build build -j
+
+      - name: Run Phase 2 Tests (Timeout, Disconnect Cleanup, Worker Pool, LB & Retry)
+        run: ./build/phase2_test
+
+      - name: Run Phase 3 Tests (LV Codec Malformed Frame Defense & Typed C++11 RPC)
+        run: ./build/phase3_test
+
+      - name: Run PulseConfig E2E Tests (CAS, Hot Push, Cache Fallback, Persistence, Failover)
+        run: ./build/config_center_test
+
+      - name: Run PulseRPC Benchmark Smoke Check
+        run: ./build/rpc_bench_pulsenet 4 1000 2 4

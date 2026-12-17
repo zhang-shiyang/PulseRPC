@@ -1,12 +1,13 @@
 # PulseRPC
 
-[![PulseRPC CI](https://github.com/zhang-shiyang/backend-projects/actions/workflows/pulserpc-ci.yml/badge.svg)](https://github.com/zhang-shiyang/backend-projects/actions/workflows/pulserpc-ci.yml)
+[![PulseRPC CI](https://github.com/zhang-shiyang/PulseRPC/actions/workflows/ci.yml/badge.svg)](https://github.com/zhang-shiyang/PulseRPC/actions/workflows/ci.yml)
 ![C++11](https://img.shields.io/badge/C++-11-00599C?style=flat-square&logo=cplusplus&logoColor=white)
 ![Transport](https://img.shields.io/badge/Transport-PulseNet%20%7C%20Muduo-2EA44F?style=flat-square)
 ![Protocol](https://img.shields.io/badge/Protocol-LV%20Framing%20%2B%20JSON-F59E0B?style=flat-square)
-![Build](https://img.shields.io/badge/CMake-3.10+-064F8C?style=flat-square&logo=cmake&logoColor=white)
+![Build](https://img.shields.io/badge/CMake-3.14+-064F8C?style=flat-square&logo=cmake&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
-**PulseRPC** 是一个面向 Linux 高并发微服务场景的 **C++11 分布式 RPC 与服务治理框架**，与底层自研 Reactor 网络引擎 **[`PulseNet`](../pulsenet/README.md)**、上层分布式配置中心 **`PulseConfig`** 共同构成 **Pulse 微服务基础设施套件（`PulseNet` → `PulseRPC` → `PulseConfig`）**。
+**PulseRPC** 是一个面向 Linux 高并发微服务场景的 **C++11 分布式 RPC 与服务治理框架**，与底层自研 Reactor 网络引擎 **[`PulseNet`](https://github.com/zhang-shiyang/PulseNet)**、上层分布式配置中心 **`PulseConfig`** 共同构成 **Pulse 微服务基础设施套件（`PulseNet` → `PulseRPC` → `PulseConfig`）**。
 
 框架通过抽象传输层实现 **`PulseNet`（默认，零第三方网络依赖）与原生 `Muduo` 双网络后端一键切换**，内置强类型 C++11 模板调用、毫秒级超时与断连零泄漏清理、I/O 与业务线程池解耦、多策略负载均衡、故障自动重试、发布订阅（Pub/Sub），并基于全套能力落地了带 **Web 可视化控制台与实时热生效业务沙盒** 的 `PulseConfig` 分布式配置中心。
 
@@ -97,12 +98,15 @@ flowchart TD
 
 ## 快速开始
 
-### 1. 安装依赖与编译（默认自研 `PulseNet` 后端，零 Muduo 依赖）
+### 1. 克隆、安装依赖与编译（默认自研 `PulseNet` 后端，零 Muduo 依赖）
 
 ```bash
+git clone https://github.com/zhang-shiyang/PulseRPC.git
+cd PulseRPC
 sudo apt update && sudo apt install -y g++ cmake make pkg-config libjsoncpp-dev
 
-# Release 构建（默认自动链接同级 ../pulsenet；如需切回 Muduo 可加 -DRPC_TRANSPORT=muduo）
+# Release 构建：优先复用同级 ../PulseNet，找不到时自动通过 CMake FetchContent 拉取 PulseNet v1.0.0
+# 如需切换为原生 Muduo 后端，可传 -DRPC_TRANSPORT=muduo
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
@@ -172,8 +176,10 @@ int main() {
 ## 目录结构
 
 ```text
-pulserpc/
-├── CMakeLists.txt
+PulseRPC/
+├── .github/workflows/ci.yml     # GitHub Actions 自动构建与全量测试 CI
+├── CMakeLists.txt               # 支持本地 ../PulseNet 与 FetchContent(v1.0.0) 自动拉取
+├── LICENSE                      # MIT License
 ├── README.md
 ├── docs/
 │   ├── architecture.md          # 分层架构图、模块定位、调用时序图与 LV 帧协议
