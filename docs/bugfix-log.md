@@ -123,3 +123,24 @@
   3. 调整 `PulseNetServer`、`MuduoServer` 与 `MuduoClient` 成员声明顺序并为 `MuduoClient` 补齐显式析构，确保 I/O 线程先停止再销毁状态容器；
   4. `mini_http.hpp` 强制限制 HTTP `Content-Length <= 1MB`，并在线程池拒收时及时关闭 `client_fd`。
 - **验证**：新增 `tests/security_audit_test.cpp`（5/5 通过）并接入 CI，连同 `phase2_test`、`phase3_test`、`config_center_test` 全部 0 警告通过。
+
+---
+
+## 四、二次全仓深挖与加固记录（`v1.0.2`）
+
+### 14. 超 1MB 报文发送失败未透传导致客户端干等超时
+- **文件**：`include/rpc/transport/transport.hpp`、`pulsenet_transport.hpp`、`muduo_transport.hpp`、`call_manager.hpp`、`service_router.hpp`
+- **现象与风险**：`BaseConnection::send()` 原返回 `void`，当 `LVProtocol::serialize()` 拦截超 1MB 大包跳过发送时，`CallManager::send()` 仍把请求挂进 `_pending_calls` 干等超时；服务端回包超 1MB 时客户端同样干等超时。
+- **修复**：`BaseConnection::send()` 改为返回 `bool`；客户端发送失败立即摘除 pending 并快速失败；服务端回包超限时自动降级补发轻量 `RCODE_INTERNAL_ERROR` 响应。
+
+### 15. `ServiceDiscovery::discover` 冷启动并发风暴与 `SERVICE_ONLINE` 覆盖竞态
+- **文件**：`include/rpc/client/service_discovery.hpp`
+- **现象与风险**：多线程冷启动同时查注册中心，且写回 `_method_hosts[method] = pool` 会暴力覆盖期间推送进来的新上线节点并重置轮询计数器。
+- **修复**：增加 `_discover_mutex` + 双重检查消除并发风暴，写回时若已有 `HostPool` 则调用 `appendHost()` 合并节点。
+
+### 16. 客户端回调异常隔离、`typed_rpc.hpp` 扩展与 `PulseConfig` 缓存版本单调保护
+- **文件**：`topic_subscriber.hpp`、`rpc_invoker.hpp`、`typed_rpc.hpp`、`clients.hpp`、`apps/config_center/{config_store,config_sdk}.hpp`、`wwwroot/index.html`
+- **修复**：
+  1. 客户端 `TopicSubscriber` 与 `RpcInvoker` 用户回调统一包裹 `try-catch` 防止击穿 I/O 线程；
+  2. `typed_rpc.hpp` 补齐 `void` 返回值（配 `callTypedVoid`）、`uint32_t/uint64_t/float` 编解码，并将 `JsonCodec<Json::Value>` 改为 `VType::ANY` 支持返回 JSON 数组；
+  3. `ConfigStore` 限制单 key 历史最多 100 条并加固 `loadFromDisk()` 字段类型校验；`ConfigClient` 本地缓存增加版本号单调保护防止旧读倒退覆盖新热推送；移除根目录废弃的 `demo/` 目录。

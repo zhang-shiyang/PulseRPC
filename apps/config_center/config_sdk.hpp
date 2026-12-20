@@ -181,11 +181,11 @@ namespace config_center
                     return;
                 }
                 ConfigChangeEvent ev;
-                ev.op = j["op"].asString();
-                ev.key = j["key"].asString();
-                ev.value = j["value"].asString();
-                ev.version = static_cast<int64_t>(j["version"].asInt64());
-                ev.updated_at = j["updated_at"].asString();
+                ev.op = j["op"].isString() ? j["op"].asString() : "";
+                ev.key = j["key"].isString() ? j["key"].asString() : "";
+                ev.value = j["value"].isString() ? j["value"].asString() : "";
+                ev.version = j["version"].isIntegral() ? static_cast<int64_t>(j["version"].asInt64()) : 0;
+                ev.updated_at = j["updated_at"].isString() ? j["updated_at"].asString() : "";
 
                 if (ev.op == "SET")
                 {
@@ -193,7 +193,7 @@ namespace config_center
                 }
                 else if (ev.op == "DEL")
                 {
-                    eraseCache(ev.key);
+                    eraseCache(ev.key, ev.version);
                 }
                 if (cb)
                 {
@@ -205,12 +205,23 @@ namespace config_center
         void updateCache(const std::string &key, const std::string &value, int64_t version, const std::string &ts)
         {
             std::unique_lock<std::mutex> lock(_cache_mutex);
+            auto it = _cache.find(key);
+            if (it != _cache.end() && version < it->second.version)
+            {
+                // Ignore stale out-of-order read response to avoid regressing newer cached version.
+                return;
+            }
             _cache[key] = {value, version, ts};
         }
 
-        void eraseCache(const std::string &key)
+        void eraseCache(const std::string &key, int64_t version = -1)
         {
             std::unique_lock<std::mutex> lock(_cache_mutex);
+            auto it = _cache.find(key);
+            if (it != _cache.end() && version >= 0 && version < it->second.version)
+            {
+                return;
+            }
             _cache.erase(key);
         }
 

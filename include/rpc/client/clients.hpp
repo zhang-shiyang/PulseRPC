@@ -230,6 +230,14 @@ namespace rpc
                 return JsonCodec<R>::fromJson(raw_result, out_result);
             }
 
+            template <typename... Args>
+            bool callTypedVoid(const std::string &method, Args &&...args)
+            {
+                Json::Value params = packTypedParams(std::forward<Args>(args)...);
+                Json::Value raw_result;
+                return call(method, params, raw_result);
+            }
+
         private:
             BaseClient::ptr newClient(const Address &host)
             {

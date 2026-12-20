@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <ctime>
+#include <deque>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -39,6 +40,8 @@ namespace config_center
     class ConfigStore
     {
     public:
+        static constexpr size_t kMaxHistoryPerKey = 100;
+
         explicit ConfigStore(const std::string &persist_path = "")
             : _persist_path(persist_path)
         {
@@ -70,7 +73,7 @@ namespace config_center
             item.updated_at = currentTimeStr();
 
             _items[key] = item;
-            _history[key].push_back({"SET", item.value, item.version, item.updated_at});
+            appendHistoryLocked(key, HistoryRecord("SET", item.value, item.version, item.updated_at));
             out_item = item;
 
             saveToDiskLocked();
@@ -100,7 +103,7 @@ namespace config_center
             int64_t next_ver = it->second.version + 1;
             std::string ts = currentTimeStr();
             _items.erase(it);
-            _history[key].push_back({"DEL", "", next_ver, ts});
+            appendHistoryLocked(key, HistoryRecord("DEL", "", next_ver, ts));
             out_version = next_ver;
 
             saveToDiskLocked();
@@ -129,10 +132,20 @@ namespace config_center
             {
                 return {};
             }
-            return it->second;
+            return std::vector<HistoryRecord>(it->second.begin(), it->second.end());
         }
 
     private:
+        void appendHistoryLocked(const std::string &key, const HistoryRecord &rec)
+        {
+            auto &q = _history[key];
+            q.push_back(rec);
+            while (q.size() > kMaxHistoryPerKey)
+            {
+                q.pop_front();
+            }
+        }
+
         static std::string currentTimeStr()
         {
             time_t t = time(nullptr);
@@ -218,11 +231,15 @@ namespace config_center
                 for (const auto &key : root["items"].getMemberNames())
                 {
                     const auto &v = root["items"][key];
+                    if (!v.isObject() || !v["value"].isString() || !v["version"].isIntegral())
+                    {
+                        continue;
+                    }
                     ConfigItem item;
                     item.key = key;
                     item.value = v["value"].asString();
                     item.version = static_cast<int64_t>(v["version"].asInt64());
-                    item.updated_at = v["updated_at"].asString();
+                    item.updated_at = v["updated_at"].isString() ? v["updated_at"].asString() : "";
                     _items[key] = item;
                 }
             }
@@ -234,12 +251,16 @@ namespace config_center
                     if (!arr.isArray()) continue;
                     for (Json::ArrayIndex i = 0; i < arr.size(); ++i)
                     {
+                        if (!arr[i].isObject() || !arr[i]["op"].isString() || !arr[i]["version"].isIntegral())
+                        {
+                            continue;
+                        }
                         HistoryRecord rec;
                         rec.op = arr[i]["op"].asString();
-                        rec.value = arr[i]["value"].asString();
+                        rec.value = arr[i]["value"].isString() ? arr[i]["value"].asString() : "";
                         rec.version = static_cast<int64_t>(arr[i]["version"].asInt64());
-                        rec.updated_at = arr[i]["updated_at"].asString();
-                        _history[key].push_back(rec);
+                        rec.updated_at = arr[i]["updated_at"].isString() ? arr[i]["updated_at"].asString() : "";
+                        appendHistoryLocked(key, rec);
                     }
                 }
             }
@@ -250,6 +271,6 @@ namespace config_center
         std::string _persist_path;
         std::mutex _mutex;
         std::unordered_map<std::string, ConfigItem> _items;
-        std::unordered_map<std::string, std::vector<HistoryRecord>> _history;
+        std::unordered_map<std::string, std::deque<HistoryRecord>> _history;
     };
 } // namespace config_center

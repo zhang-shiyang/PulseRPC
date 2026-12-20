@@ -121,6 +121,45 @@ namespace rpc
     };
 
     template <>
+    struct JsonCodec<uint32_t>
+    {
+        static constexpr server::VType kVType = server::VType::INTEGRAL;
+        static Json::Value toJson(uint32_t v) { return Json::Value(static_cast<Json::UInt>(v)); }
+        static bool fromJson(const Json::Value &val, uint32_t &out)
+        {
+            if (!val.isIntegral()) return false;
+            out = static_cast<uint32_t>(val.asUInt());
+            return true;
+        }
+    };
+
+    template <>
+    struct JsonCodec<uint64_t>
+    {
+        static constexpr server::VType kVType = server::VType::INTEGRAL;
+        static Json::Value toJson(uint64_t v) { return Json::Value(static_cast<Json::UInt64>(v)); }
+        static bool fromJson(const Json::Value &val, uint64_t &out)
+        {
+            if (!val.isIntegral()) return false;
+            out = static_cast<uint64_t>(val.asUInt64());
+            return true;
+        }
+    };
+
+    template <>
+    struct JsonCodec<float>
+    {
+        static constexpr server::VType kVType = server::VType::NUMERIC;
+        static Json::Value toJson(float v) { return Json::Value(static_cast<double>(v)); }
+        static bool fromJson(const Json::Value &val, float &out)
+        {
+            if (!val.isNumeric()) return false;
+            out = static_cast<float>(val.asDouble());
+            return true;
+        }
+    };
+
+    template <>
     struct JsonCodec<double>
     {
         static constexpr server::VType kVType = server::VType::NUMERIC;
@@ -156,13 +195,19 @@ namespace rpc
     template <>
     struct JsonCodec<Json::Value>
     {
-        static constexpr server::VType kVType = server::VType::OBJECT;
+        static constexpr server::VType kVType = server::VType::ANY;
         static Json::Value toJson(const Json::Value &v) { return v; }
         static bool fromJson(const Json::Value &val, Json::Value &out)
         {
             out = val;
             return true;
         }
+    };
+
+    template <>
+    struct JsonCodec<void>
+    {
+        static constexpr server::VType kVType = server::VType::BOOL;
     };
 
     namespace detail
@@ -202,12 +247,27 @@ namespace rpc
             return val;
         }
 
-        template <typename Func, typename Tuple, typename R, size_t... Is>
-        void invokeTypedImpl(const Func &func, const Json::Value &req, Json::Value &rsp, IndexSeq<Is...>)
+        template <typename Func, typename Tuple, typename R>
+        struct InvokeTypedDispatcher
         {
-            R ret = func(extractArg<typename std::tuple_element<Is, Tuple>::type>(req, Is)...);
-            rsp = JsonCodec<typename DecayType<R>::type>::toJson(ret);
-        }
+            template <size_t... Is>
+            static void call(const Func &func, const Json::Value &req, Json::Value &rsp, IndexSeq<Is...>)
+            {
+                R ret = func(extractArg<typename std::tuple_element<Is, Tuple>::type>(req, Is)...);
+                rsp = JsonCodec<typename DecayType<R>::type>::toJson(ret);
+            }
+        };
+
+        template <typename Func, typename Tuple>
+        struct InvokeTypedDispatcher<Func, Tuple, void>
+        {
+            template <size_t... Is>
+            static void call(const Func &func, const Json::Value &req, Json::Value &rsp, IndexSeq<Is...>)
+            {
+                func(extractArg<typename std::tuple_element<Is, Tuple>::type>(req, Is)...);
+                rsp = Json::Value(true);
+            }
+        };
     } // namespace detail
 
     template <typename... Args>
@@ -231,7 +291,7 @@ namespace rpc
         detail::RegisterParamsHelper<Tuple, 0, Traits::kArity>::apply(builder);
         builder.setReturnType(JsonCodec<typename detail::DecayType<R>::type>::kVType);
         builder.setCallback([func](const Json::Value &req, Json::Value &rsp) {
-            detail::invokeTypedImpl<Func, Tuple, R>(func, req, rsp, Seq{});
+            detail::InvokeTypedDispatcher<Func, Tuple, R>::call(func, req, rsp, Seq{});
         });
         return builder.build();
     }

@@ -61,14 +61,19 @@ namespace rpc
         PulseNetConnection(const pulsenet::ConnectionPtr &conn, const BaseProtocol::ptr &protocol)
             : _protocol(protocol), _conn(conn) {}
 
-        void send(const BaseMessage::ptr &msg) override
+        bool send(const BaseMessage::ptr &msg) override
         {
+            if (!_conn || !_conn->Connected())
+            {
+                return false;
+            }
             std::string body = _protocol->serialize(msg);
             if (body.empty())
             {
-                return;
+                return false;
             }
             _conn->Send(body);
+            return true;
         }
 
         void shutdown() override
@@ -270,8 +275,7 @@ namespace rpc
                 ELOG("PulseNetClient send failed: connection is closed!");
                 return false;
             }
-            conn->send(msg);
-            return true;
+            return conn->send(msg);
         }
 
         BaseConnection::ptr connection() override

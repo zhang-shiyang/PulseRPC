@@ -303,7 +303,7 @@
       const data = await res.json();
       const tbody = document.getElementById('cfgTableBody');
       if (!data.ok) {
-        tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red)">${data.error || '加载失败'}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red)">${esc(data.error || '加载失败')}</td></tr>`;
         return;
       }
       const items = (data.items || []).sort((a, b) => a.key.localeCompare(b.key));

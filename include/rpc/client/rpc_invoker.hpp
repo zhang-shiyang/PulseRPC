@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <functional>
 #include <future>
 #include <memory>
@@ -104,31 +105,42 @@ namespace rpc
                 return req_msg;
             }
 
+            static void invokeUserCallback(const JsonResponseCallback &cb, const Json::Value &val)
+            {
+                if (!cb)
+                {
+                    return;
+                }
+                try
+                {
+                    cb(val);
+                }
+                catch (const std::exception &e)
+                {
+                    ELOG("Exception in RPC user callback: %s", e.what());
+                }
+                catch (...)
+                {
+                    ELOG("Unknown exception in RPC user callback");
+                }
+            }
+
             void onCallbackResponse(const JsonResponseCallback &cb, const BaseMessage::ptr &msg)
             {
                 auto rpc_rsp_msg = std::dynamic_pointer_cast<RpcResponse>(msg);
                 if (!rpc_rsp_msg)
                 {
                     ELOG("Failed to cast callback response to RpcResponse!");
-                    if (cb)
-                    {
-                        cb(Json::Value());
-                    }
+                    invokeUserCallback(cb, Json::Value());
                     return;
                 }
                 if (rpc_rsp_msg->rcode() != RCode::RCODE_OK)
                 {
                     ELOG("Callback RPC error: %s", errReason(rpc_rsp_msg->rcode()).c_str());
-                    if (cb)
-                    {
-                        cb(Json::Value());
-                    }
+                    invokeUserCallback(cb, Json::Value());
                     return;
                 }
-                if (cb)
-                {
-                    cb(rpc_rsp_msg->result());
-                }
+                invokeUserCallback(cb, rpc_rsp_msg->result());
             }
 
             void onAsyncResponse(std::shared_ptr<std::promise<Json::Value>> promise,

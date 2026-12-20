@@ -248,6 +248,17 @@ namespace rpc
                     }
                 }
 
+                // Serialize cold-start discovery RPCs to prevent thundering herd against RegistryServer.
+                std::unique_lock<std::mutex> discover_lock(_discover_mutex);
+                {
+                    std::unique_lock<std::mutex> lock(_mutex);
+                    auto it = _method_hosts.find(method);
+                    if (it != _method_hosts.end() && it->second->chooseHost(host, lb_key))
+                    {
+                        return true;
+                    }
+                }
+
                 auto msg_req = MessageFactory::create<ServiceRequest>();
                 msg_req->setId(UuidGenerator::next());
                 msg_req->setMType(MType::REQ_SERVICE);
@@ -273,13 +284,27 @@ namespace rpc
                 }
 
                 std::unique_lock<std::mutex> lock(_mutex);
-                auto pool = std::make_shared<HostPool>(service_rsp->hosts(), _strategy);
+                auto it = _method_hosts.find(method);
+                HostPool::ptr pool;
+                if (it == _method_hosts.end())
+                {
+                    pool = std::make_shared<HostPool>(service_rsp->hosts(), _strategy);
+                    _method_hosts[method] = pool;
+                }
+                else
+                {
+                    // Merge into existing pool so concurrent SERVICE_ONLINE pushes are never overwritten.
+                    pool = it->second;
+                    for (const auto &h : service_rsp->hosts())
+                    {
+                        pool->appendHost(h);
+                    }
+                }
                 if (!pool->chooseHost(host, lb_key))
                 {
                     ELOG("No available provider hosts for method: %s", method.c_str());
                     return false;
                 }
-                _method_hosts[method] = pool;
                 return true;
             }
 
@@ -326,6 +351,7 @@ namespace rpc
         private:
             OfflineCallback _offline_callback;
             LoadBalanceStrategy _strategy;
+            std::mutex _discover_mutex;
             std::mutex _mutex;
             std::unordered_map<std::string, HostPool::ptr> _method_hosts;
             CallManager::ptr _call_manager;

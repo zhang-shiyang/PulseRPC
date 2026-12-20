@@ -7,7 +7,7 @@
 ![Build](https://img.shields.io/badge/CMake-3.14+-064F8C?style=flat-square&logo=cmake&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
-**PulseRPC** 是一个面向 Linux 高并发微服务场景的 **C++11 分布式 RPC 与服务治理框架**，与底层自研 Reactor 网络引擎 **[`PulseNet`](https://github.com/zhang-shiyang/PulseNet)**、上层分布式配置中心 **`PulseConfig`** 共同构成 **Pulse 微服务基础设施套件（`PulseNet` → `PulseRPC` → `PulseConfig`）**。
+**PulseRPC** 是一个面向 Linux 高并发微服务场景的 **C++11 分布式 RPC 与服务治理框架**，与底层自研 Reactor 网络引擎 **[`PulseNet`](https://github.com/zhang-shiyang/PulseNet)**、内置分布式配置中心 **`PulseConfig`** 及上层分布式在线判题系统 **[`PulseOJ`](https://github.com/zhang-shiyang/PulseOJ)** 共同构成 **Pulse 微服务基础设施套件（`PulseNet` → `PulseRPC & PulseConfig` → `PulseOJ`）**。
 
 框架通过抽象传输层实现 **`PulseNet`（默认，零第三方网络依赖）与原生 `Muduo` 双网络后端一键切换**，内置强类型 C++11 模板调用、毫秒级超时与断连零泄漏清理、I/O 与业务线程池解耦、多策略负载均衡、故障自动重试、发布订阅（Pub/Sub），并基于全套能力落地了带 **Web 可视化控制台与实时热生效业务沙盒** 的 `PulseConfig` 分布式配置中心。
 
@@ -114,6 +114,9 @@ cmake --build build -j
 ### 2. 运行全部自动化集成测试
 
 ```bash
+# 覆盖非对象 JSON 防护、整型溢出与超大包快速失败、线程池背压、异常隔离与冷启动并发去重
+./build/security_audit_test
+
 # 覆盖负载均衡、150ms 超时、业务线程池并发、强杀断连唤醒、多节点故障转移
 ./build/phase2_test
 

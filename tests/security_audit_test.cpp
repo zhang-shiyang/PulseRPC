@@ -203,6 +203,19 @@ namespace
             std::this_thread::sleep_for(std::chrono::milliseconds(ms));
             return ms;
         });
+        server->registerTypedMethod("BigReply", []() -> std::string {
+            return std::string((1u << 20) + 128, 'Y');
+        });
+        server->registerTypedMethod("GetArray", []() -> Json::Value {
+            Json::Value arr(Json::arrayValue);
+            arr.append(1);
+            arr.append(2);
+            return arr;
+        });
+        std::atomic<int> void_hits(0);
+        server->registerTypedMethod("Notify", [&void_hits](uint32_t v) {
+            void_hits.fetch_add(static_cast<int>(v));
+        });
 
         std::thread([server]() { server->start(); }).detach();
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -218,7 +231,56 @@ namespace
         CHECK(client.callTyped<int>("Boom", out, 21));
         CHECK(out == 42);
 
+        // 2b. Void return, uint32_t arg, and Json::Value array return
+        CHECK(client.callTypedVoid("Notify", static_cast<uint32_t>(7)));
+        CHECK(void_hits.load() == 7);
+        Json::Value arr_out;
+        CHECK(client.callTyped<Json::Value>("GetArray", arr_out));
+        CHECK(arr_out.isArray() && arr_out.size() == 2 && arr_out[1].asInt() == 2);
+
+        // 2c. Oversized request (> 1MB) & oversized server reply (> 1MB) must fail fast without hanging
+        client.setTimeout(3000);
+        {
+            auto t0 = std::chrono::steady_clock::now();
+            Json::Value big_params = rpc::packTypedParams(std::string((1u << 20) + 128, 'Z'));
+            Json::Value unused;
+            CHECK(!client.call("Boom", big_params, unused));
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count();
+            CHECK(ms < 500);
+            CHECK(client.pendingCallCount() == 0);
+        }
+        {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string big_out;
+            CHECK(!client.callTyped<std::string>("BigReply", big_out));
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count();
+            CHECK(ms < 500);
+            CHECK(client.pendingCallCount() == 0);
+        }
+
+        // 2d. User callback throwing exception must not terminate client I/O thread
+        {
+            std::mutex exc_mtx;
+            std::condition_variable exc_cv;
+            bool exc_ran = false;
+            CHECK(client.call("Boom", rpc::packTypedParams(5), [&](const Json::Value &) {
+                {
+                    std::unique_lock<std::mutex> lock(exc_mtx);
+                    exc_ran = true;
+                }
+                exc_cv.notify_all();
+                throw std::runtime_error("user callback boom");
+            }));
+            std::unique_lock<std::mutex> lock(exc_mtx);
+            CHECK(exc_cv.wait_for(lock, std::chrono::milliseconds(1000), [&]() { return exc_ran; }));
+        }
+
         // 3. Callback RPC timeout must invoke callback with null Json::Value instead of hanging
+        client.setTimeout(150);
         std::mutex cb_mtx;
         std::condition_variable cb_cv;
         bool cb_called = false;

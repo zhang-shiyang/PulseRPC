@@ -24,7 +24,8 @@ namespace rpc
             NUMERIC,
             STRING,
             ARRAY,
-            OBJECT
+            OBJECT,
+            ANY
         };
 
         class MethodDescriptor
@@ -110,6 +111,8 @@ namespace rpc
                     return val.isArray();
                 case VType::OBJECT:
                     return val.isObject();
+                case VType::ANY:
+                    return !val.isNull();
                 }
                 return false;
             }
@@ -245,7 +248,17 @@ namespace rpc
                 msg->setMType(MType::RSP_RPC);
                 msg->setRCode(rcode);
                 msg->setResult(res);
-                conn->send(msg);
+                if (!conn->send(msg) && rcode == RCode::RCODE_OK)
+                {
+                    ELOG("Failed to send RPC response for '%s' (possibly oversized > 1MB), sending fallback error!",
+                         req->method().c_str());
+                    auto err_msg = MessageFactory::create<RpcResponse>();
+                    err_msg->setId(req->rid());
+                    err_msg->setMType(MType::RSP_RPC);
+                    err_msg->setRCode(RCode::RCODE_INTERNAL_ERROR);
+                    err_msg->setResult(Json::Value());
+                    conn->send(err_msg);
+                }
             }
 
         private:

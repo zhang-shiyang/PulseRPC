@@ -43,7 +43,7 @@ namespace rpc
 
         virtual ~BaseConnection() = default;
 
-        virtual void send(const BaseMessage::ptr &msg) = 0;
+        virtual bool send(const BaseMessage::ptr &msg) = 0;
         virtual void shutdown() = 0;
         virtual bool connected() = 0;
     };

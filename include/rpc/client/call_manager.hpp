@@ -142,7 +142,12 @@ namespace rpc
                     return false;
                 }
                 async_rsp = call->promise.get_future();
-                conn->send(req);
+                if (!conn->send(req))
+                {
+                    takePending(req->rid());
+                    ELOG("Send failed (oversized frame or closed connection) for rid: %s", req->rid().c_str());
+                    return false;
+                }
                 return true;
             }
 
@@ -178,7 +183,12 @@ namespace rpc
                     ELOG("Callback send aborted: connection closed during registration!");
                     return false;
                 }
-                conn->send(req);
+                if (!conn->send(req))
+                {
+                    takePending(req->rid());
+                    ELOG("Callback send failed (oversized frame or closed connection) for rid: %s", req->rid().c_str());
+                    return false;
+                }
                 return true;
             }
 

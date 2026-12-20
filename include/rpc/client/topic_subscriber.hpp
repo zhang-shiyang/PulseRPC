@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -71,7 +72,18 @@ namespace rpc
                     ELOG("No local callback registered for topic: %s", topic_key.c_str());
                     return;
                 }
-                callback(topic_key, topic_msg);
+                try
+                {
+                    callback(topic_key, topic_msg);
+                }
+                catch (const std::exception &e)
+                {
+                    ELOG("Exception in topic subscriber callback for '%s': %s", topic_key.c_str(), e.what());
+                }
+                catch (...)
+                {
+                    ELOG("Unknown exception in topic subscriber callback for '%s'", topic_key.c_str());
+                }
             }
 
         private:
