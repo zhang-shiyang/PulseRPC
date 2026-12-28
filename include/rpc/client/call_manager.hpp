@@ -232,6 +232,14 @@ namespace rpc
                     rsp->setRCode(code);
                     return rsp;
                 }
+                case MType::REQ_HEARTBEAT:
+                {
+                    auto rsp = MessageFactory::create<HeartbeatResponse>();
+                    rsp->setId(req->rid());
+                    rsp->setMType(MType::RSP_HEARTBEAT);
+                    rsp->setRCode(code);
+                    return rsp;
+                }
                 default:
                     return BaseMessage::ptr();
                 }

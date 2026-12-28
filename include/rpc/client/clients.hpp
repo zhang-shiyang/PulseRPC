@@ -1,12 +1,17 @@
 #pragma once
 
+#include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 #include "rpc/client/call_manager.hpp"
+#include "rpc/client/circuit_breaker.hpp"
 #include "rpc/client/rpc_invoker.hpp"
 #include "rpc/client/service_discovery.hpp"
 #include "rpc/client/topic_subscriber.hpp"
@@ -115,6 +120,7 @@ namespace rpc
                 auto rsp_cb = std::bind(&CallManager::onResponse, _call_manager.get(),
                                         std::placeholders::_1, std::placeholders::_2);
                 _dispatcher->registerHandler<BaseMessage>(MType::RSP_RPC, rsp_cb);
+                _dispatcher->registerHandler<BaseMessage>(MType::RSP_HEARTBEAT, rsp_cb);
 
                 if (_enable_discovery)
                 {
@@ -133,6 +139,11 @@ namespace rpc
                 }
             }
 
+            ~RpcClient()
+            {
+                stopHeartbeat();
+            }
+
             void setTimeout(int timeout_ms)
             {
                 _timeout_ms = timeout_ms;
@@ -141,6 +152,121 @@ namespace rpc
             void setMaxRetries(int max_retries)
             {
                 _max_retries = (max_retries < 0) ? 0 : max_retries;
+            }
+
+            void setCircuitBreakerConfig(const CircuitBreakerConfig &cfg)
+            {
+                _circuit_breaker.setConfig(cfg);
+            }
+
+            CircuitState circuitState(const std::string &node_key = "direct") const
+            {
+                return _circuit_breaker.state(node_key);
+            }
+
+            CircuitState circuitState(const Address &host) const
+            {
+                return _circuit_breaker.state(hostKey(host));
+            }
+
+            // Protocol-level RPC Heartbeat probe (direct mode)
+            bool ping(int timeout_ms = 1000)
+            {
+                if (_enable_discovery || !_direct_client || !_direct_client->connected())
+                {
+                    return false;
+                }
+                return pingConnection(_direct_client->connection(), timeout_ms);
+            }
+
+            // Protocol-level RPC Heartbeat probe for a specific pooled provider host
+            bool ping(const Address &host, int timeout_ms = 1000)
+            {
+                BaseClient::ptr client = getClient(host);
+                if (!client || !client->connected())
+                {
+                    return false;
+                }
+                return pingConnection(client->connection(), timeout_ms);
+            }
+
+            // Background periodic heartbeat scanner to detect and evict half-open TCP zombie connections
+            void startHeartbeat(int interval_ms = 5000, int timeout_ms = 1000)
+            {
+                if (interval_ms <= 0)
+                {
+                    return;
+                }
+                stopHeartbeat();
+                {
+                    std::lock_guard<std::mutex> lock(_hb_mutex);
+                    _hb_stop = false;
+                }
+                _hb_thread = std::thread([this, interval_ms, timeout_ms]() {
+                    while (true)
+                    {
+                        {
+                            std::unique_lock<std::mutex> lock(_hb_mutex);
+                            if (_hb_cv.wait_for(lock, std::chrono::milliseconds(interval_ms),
+                                                [this]() { return _hb_stop; }))
+                            {
+                                return;
+                            }
+                        }
+                        if (!_enable_discovery)
+                        {
+                            if (_direct_client && _direct_client->connected())
+                            {
+                                if (!pingConnection(_direct_client->connection(), timeout_ms))
+                                {
+                                    ELOG("Heartbeat failed on direct RPC connection, shutting down zombie socket");
+                                    _circuit_breaker.recordFailure("direct");
+                                    _direct_client->shutdown();
+                                }
+                            }
+                        }
+                        else
+                        {
+                            std::vector<std::pair<Address, BaseClient::ptr>> snapshot;
+                            {
+                                std::unique_lock<std::mutex> lock(_mutex);
+                                snapshot.reserve(_rpc_clients.size());
+                                for (const auto &kv : _rpc_clients)
+                                {
+                                    snapshot.push_back(kv);
+                                }
+                            }
+                            for (const auto &kv : snapshot)
+                            {
+                                if (!kv.second || !kv.second->connected())
+                                {
+                                    continue;
+                                }
+                                if (!pingConnection(kv.second->connection(), timeout_ms))
+                                {
+                                    ELOG("Heartbeat failed for provider %s:%d, evicting connection",
+                                         kv.first.first.c_str(), kv.first.second);
+                                    _circuit_breaker.recordFailure(hostKey(kv.first));
+                                    kv.second->shutdown();
+                                    delClient(kv.first);
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            void stopHeartbeat()
+            {
+                {
+                    std::lock_guard<std::mutex> lock(_hb_mutex);
+                    _hb_stop = true;
+                }
+                _hb_cv.notify_all();
+                if (_hb_thread.joinable())
+                {
+                    _hb_thread.join();
+                }
             }
 
             void setLoadBalanceStrategy(LoadBalanceStrategy strategy)
@@ -163,9 +289,42 @@ namespace rpc
                 for (int i = 0; i < attempts; ++i)
                 {
                     Address selected_host;
-                    BaseClient::ptr client = getClient(method, hash_key, &selected_host);
+                    std::string node_key = "direct";
+                    BaseClient::ptr client;
+
+                    if (_enable_discovery)
+                    {
+                        if (!_discovery_client->discover(method, selected_host, hash_key))
+                        {
+                            ELOG("No provider found for method: %s", method.c_str());
+                            return false;
+                        }
+                        node_key = hostKey(selected_host);
+                        if (!_circuit_breaker.allowRequest(node_key))
+                        {
+                            ILOG("Circuit breaker OPEN for %s, fast-failing RPC '%s' (attempt %d/%d)",
+                                 node_key.c_str(), method.c_str(), i + 1, attempts);
+                            if (i + 1 < attempts)
+                            {
+                                continue;
+                            }
+                            return false;
+                        }
+                        client = getOrConnectClient(selected_host);
+                    }
+                    else
+                    {
+                        if (!_circuit_breaker.allowRequest(node_key))
+                        {
+                            ILOG("Circuit breaker OPEN for direct RPC '%s', fast-failing", method.c_str());
+                            return false;
+                        }
+                        client = _direct_client;
+                    }
+
                     if (!client || !client->connected())
                     {
+                        _circuit_breaker.recordFailure(node_key);
                         if (_enable_discovery && !selected_host.first.empty())
                         {
                             delClient(selected_host);
@@ -182,10 +341,15 @@ namespace rpc
                     RCode err_code = RCode::RCODE_OK;
                     if (_invoker->call(client->connection(), method, params, result, _timeout_ms, &err_code))
                     {
+                        _circuit_breaker.recordSuccess(node_key);
                         return true;
                     }
 
                     bool retryable = (err_code == RCode::RCODE_DISCONNECTED || err_code == RCode::RCODE_TIMEOUT);
+                    if (retryable || err_code == RCode::RCODE_INTERNAL_ERROR)
+                    {
+                        _circuit_breaker.recordFailure(node_key);
+                    }
                     if (!retryable || i + 1 >= attempts)
                     {
                         return false;
@@ -239,6 +403,50 @@ namespace rpc
             }
 
         private:
+            static std::string hostKey(const Address &host)
+            {
+                return host.first + ":" + std::to_string(host.second);
+            }
+
+            bool pingConnection(const BaseConnection::ptr &conn, int timeout_ms)
+            {
+                if (!conn || !conn->connected())
+                {
+                    return false;
+                }
+                auto req = MessageFactory::create<HeartbeatRequest>();
+                req->setId(UuidGenerator::next());
+                req->setMType(MType::REQ_HEARTBEAT);
+                int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count();
+                req->setTimestamp(now_ms);
+
+                BaseMessage::ptr rsp;
+                if (!_call_manager->send(conn, req, rsp, timeout_ms))
+                {
+                    return false;
+                }
+                auto hb_rsp = std::dynamic_pointer_cast<HeartbeatResponse>(rsp);
+                return (hb_rsp && hb_rsp->rcode() == RCode::RCODE_OK);
+            }
+
+            BaseClient::ptr getOrConnectClient(const Address &host)
+            {
+                BaseClient::ptr client = getClient(host);
+                if (client && client->connected())
+                {
+                    return client;
+                }
+                std::unique_lock<std::mutex> conn_lock(_connect_mutex);
+                client = getClient(host);
+                if (!client || !client->connected())
+                {
+                    client = newClient(host);
+                }
+                return client;
+            }
+
             BaseClient::ptr newClient(const Address &host)
             {
                 auto message_cb = std::bind(&Dispatcher::onMessage, _dispatcher.get(),
@@ -326,6 +534,7 @@ namespace rpc
             bool _enable_discovery;
             int _timeout_ms;
             int _max_retries;
+            CircuitBreakerRegistry _circuit_breaker;
             DiscoveryClient::ptr _discovery_client;
             CallManager::ptr _call_manager;
             RpcInvoker::ptr _invoker;
@@ -334,6 +543,10 @@ namespace rpc
             std::mutex _connect_mutex;
             std::mutex _mutex;
             std::unordered_map<Address, BaseClient::ptr, AddressHash> _rpc_clients;
+            std::mutex _hb_mutex;
+            std::condition_variable _hb_cv;
+            bool _hb_stop = true;
+            std::thread _hb_thread;
         };
 
         class TopicClient

@@ -142,6 +142,9 @@ if(RPC_BUILD_TESTS)
 
     add_executable(security_audit_test tests/security_audit_test.cpp)
     target_link_libraries(security_audit_test PRIVATE rpc_core)
+
+    add_executable(resilience_test tests/resilience_test.cpp)
+    target_link_libraries(resilience_test PRIVATE rpc_core)
 endif()
 
 option(RPC_BUILD_BENCHMARKS "Build RPC benchmarks" ON)

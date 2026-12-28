@@ -16,6 +16,7 @@ namespace rpc
 #define KEY_HOST_PORT "port"
 #define KEY_RCODE "rcode"
 #define KEY_RESULT "result"
+#define KEY_TIMESTAMP "ts"
 
     using Address = std::pair<std::string, int>;
 
@@ -26,7 +27,9 @@ namespace rpc
         REQ_TOPIC,
         RSP_TOPIC,
         REQ_SERVICE,
-        RSP_SERVICE
+        RSP_SERVICE,
+        REQ_HEARTBEAT,
+        RSP_HEARTBEAT
     };
 
     enum class RCode
@@ -41,7 +44,8 @@ namespace rpc
         RCODE_INVALID_OPTYPE,
         RCODE_NOT_FOUND_TOPIC,
         RCODE_INTERNAL_ERROR,
-        RCODE_TIMEOUT
+        RCODE_TIMEOUT,
+        RCODE_CIRCUIT_OPEN
     };
 
     inline std::string errReason(RCode code)
@@ -57,7 +61,8 @@ namespace rpc
             {RCode::RCODE_INVALID_OPTYPE, "Invalid operation type"},
             {RCode::RCODE_NOT_FOUND_TOPIC, "Topic not found"},
             {RCode::RCODE_INTERNAL_ERROR, "Server internal error"},
-            {RCode::RCODE_TIMEOUT, "Request timeout"}};
+            {RCode::RCODE_TIMEOUT, "Request timeout"},
+            {RCode::RCODE_CIRCUIT_OPEN, "Circuit breaker open"}};
         auto it = err_map.find(code);
         if (it == err_map.end())
         {

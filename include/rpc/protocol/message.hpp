@@ -397,6 +397,43 @@ namespace rpc
         }
     };
 
+    class HeartbeatRequest : public JsonRequest
+    {
+    public:
+        using ptr = std::shared_ptr<HeartbeatRequest>;
+
+        bool check() override
+        {
+            return true;
+        }
+
+        int64_t timestamp() const
+        {
+            return _body[KEY_TIMESTAMP].isIntegral() ? _body[KEY_TIMESTAMP].asInt64() : 0;
+        }
+
+        void setTimestamp(int64_t ts)
+        {
+            _body[KEY_TIMESTAMP] = static_cast<Json::Int64>(ts);
+        }
+    };
+
+    class HeartbeatResponse : public JsonResponse
+    {
+    public:
+        using ptr = std::shared_ptr<HeartbeatResponse>;
+
+        int64_t timestamp() const
+        {
+            return _body[KEY_TIMESTAMP].isIntegral() ? _body[KEY_TIMESTAMP].asInt64() : 0;
+        }
+
+        void setTimestamp(int64_t ts)
+        {
+            _body[KEY_TIMESTAMP] = static_cast<Json::Int64>(ts);
+        }
+    };
+
     class MessageFactory
     {
     public:
@@ -416,6 +453,10 @@ namespace rpc
                 return std::make_shared<ServiceRequest>();
             case MType::RSP_SERVICE:
                 return std::make_shared<ServiceResponse>();
+            case MType::REQ_HEARTBEAT:
+                return std::make_shared<HeartbeatRequest>();
+            case MType::RSP_HEARTBEAT:
+                return std::make_shared<HeartbeatResponse>();
             default:
                 ELOG("Unknown message type: %d", static_cast<int>(mtype));
                 return nullptr;

@@ -83,6 +83,9 @@ namespace rpc
                                         std::placeholders::_1, std::placeholders::_2);
                 _dispatcher->registerHandler<RpcRequest>(MType::REQ_RPC, rpc_cb);
 
+                _dispatcher->registerHandler<HeartbeatRequest>(MType::REQ_HEARTBEAT,
+                                                               &RpcServer::onHeartbeatRequest);
+
                 _server = ServerFactory::create(access_addr.second, io_threads);
                 auto message_cb = std::bind(&Dispatcher::onMessage, _dispatcher.get(),
                                             std::placeholders::_1, std::placeholders::_2);
@@ -110,6 +113,16 @@ namespace rpc
             }
 
         private:
+            static void onHeartbeatRequest(const BaseConnection::ptr &conn, HeartbeatRequest::ptr &req)
+            {
+                auto rsp = MessageFactory::create<HeartbeatResponse>();
+                rsp->setId(req->rid());
+                rsp->setMType(MType::RSP_HEARTBEAT);
+                rsp->setRCode(RCode::RCODE_OK);
+                rsp->setTimestamp(req->timestamp());
+                conn->send(rsp);
+            }
+
             void onRpcRequest(const BaseConnection::ptr &conn, RpcRequest::ptr &req)
             {
                 if (_worker_pool)
