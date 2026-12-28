@@ -3,6 +3,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -96,14 +97,16 @@ namespace rpc
     public:
         using ptr = std::shared_ptr<PulseNetServer>;
 
-        explicit PulseNetServer(int port, int io_threads = 0)
+        explicit PulseNetServer(int port, int io_threads = 0, const std::string &bind_ip = "")
             : _protocol(ProtocolFactory::create()),
-              _server(port)
+              _server(port, resolveBindIp(bind_ip))
         {
             if (io_threads > 0)
             {
                 _server.SetThreadCount(io_threads);
             }
+            // Hard cap per-connection send buffer at 16MB to prevent slow-reader OOM
+            _server.SetMaxSendBufferSize(16u * 1024u * 1024u);
         }
 
         void start() override
@@ -118,6 +121,20 @@ namespace rpc
         }
 
     private:
+        static std::string resolveBindIp(const std::string &explicit_ip)
+        {
+            if (!explicit_ip.empty())
+            {
+                return explicit_ip;
+            }
+            const char *env_ip = std::getenv("PULSERPC_BIND_IP");
+            if (env_ip && env_ip[0] != '\0')
+            {
+                return std::string(env_ip);
+            }
+            return "127.0.0.1";
+        }
+
         void onConnected(const pulsenet::ConnectionPtr &conn)
         {
             conn->SetTcpNoDelay(true);
@@ -221,6 +238,7 @@ namespace rpc
             : _protocol(ProtocolFactory::create()),
               _connect_timeout_ms(connect_timeout_ms),
               _connected_flag(false),
+              _conn_id(0),
               _baseloop(_loopthread.GetLoop()),
               _client(_baseloop, sip, static_cast<uint16_t>(sport)) {}
 
@@ -299,6 +317,7 @@ namespace rpc
             {
                 std::unique_lock<std::mutex> lock(_mutex);
                 _conn = new_conn;
+                _conn_id = conn->Id();
                 _connected_flag = true;
             }
             _conn_cv.notify_all();
@@ -314,8 +333,13 @@ namespace rpc
             BaseConnection::ptr closed_conn;
             {
                 std::unique_lock<std::mutex> lock(_mutex);
+                if (!_conn || _conn_id != conn->Id())
+                {
+                    return;
+                }
                 closed_conn = _conn;
                 _conn.reset();
+                _conn_id = 0;
                 _connected_flag = false;
             }
             if (_cb_close && closed_conn)
@@ -361,6 +385,7 @@ namespace rpc
         std::mutex _mutex;
         std::condition_variable _conn_cv;
         bool _connected_flag;
+        uint64_t _conn_id;
         BaseConnection::ptr _conn;
         // Declared before _client so _client destroys while _loopthread is still alive.
         pulsenet::LoopThread _loopthread;
