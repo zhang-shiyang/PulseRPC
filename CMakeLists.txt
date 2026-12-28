@@ -17,7 +17,7 @@ set(RPC_TRANSPORT "pulsenet" CACHE STRING "Default RPC transport backend (pulsen
 # --- 1. PulseNet backend (prefer local sibling ../PulseNet, fallback to FetchContent v1.0.0) ---
 set(PULSENET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../PulseNet" CACHE PATH "Path to local PulseNet directory")
 set(PULSENET_GIT_REPO "https://github.com/zhang-shiyang/PulseNet.git" CACHE STRING "PulseNet Git repository URL")
-set(PULSENET_GIT_TAG "v1.0.0" CACHE STRING "PulseNet Git tag/branch for FetchContent")
+set(PULSENET_GIT_TAG "main" CACHE STRING "PulseNet Git tag/branch for FetchContent")
 
 set(PULSENET_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(PULSENET_BUILD_TESTS OFF CACHE BOOL "" FORCE)
